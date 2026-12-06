@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Upload, Download, FileJson, Search, RefreshCw, Trash2, CheckCircle, Info, AlertTriangle } from 'lucide-react';
+import { Upload, Download, FileJson, Search, RefreshCw, Trash2, CheckCircle, Info, AlertTriangle, MapPin, FileText, Tag } from 'lucide-react';
 
 /**
  * Utility: Parses JSON or ARB files.
@@ -108,13 +108,12 @@ const FileUpload = ({ label, onUpload, fileData }) => {
 };
 
 export default function App() {
-  const [sourceFile, setSourceFile] = useState(null); // { name: 'common_en.arb', flat: {...}, meta: {...}, isArb: true }
-  const [targetFile, setTargetFile] = useState(null); // { name: 'common_vi.arb', flat: {...} }
+  const [sourceFile, setSourceFile] = useState(null);
+  const [targetFile, setTargetFile] = useState(null);
   const [translations, setTranslations] = useState({});
-  const [filter, setFilter] = useState('all'); // 'all', 'missing'
+  const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
 
-  // Initialize translations when files are loaded
   useEffect(() => {
     if (sourceFile && !targetFile) {
       const initial = {};
@@ -173,7 +172,6 @@ export default function App() {
     const a = document.createElement('a');
     a.href = url;
 
-    // Generate proper filename (e.g., common_en.arb -> common_vi.arb)
     let downloadName = 'translation_vi.arb';
     if (targetFile) {
       downloadName = targetFile.name;
@@ -216,9 +214,24 @@ export default function App() {
 
       return { key, original, meta, translation, isMissing, placeholders, missingPlaceholders };
     }).filter(row => {
-      const matchesSearch = row.key.toLowerCase().includes(search.toLowerCase()) ||
-                            String(row.original).toLowerCase().includes(search.toLowerCase()) ||
-                            String(row.translation).toLowerCase().includes(search.toLowerCase());
+      const q = search.toLowerCase();
+      const metaText = row.meta
+        ? [
+            row.meta.description,
+            row.meta.context,
+            row.meta['x-notes'],
+            Array.isArray(row.meta['x-locations']) ? row.meta['x-locations'].join(' ') : row.meta['x-locations']
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+        : '';
+
+      const matchesSearch =
+        row.key.toLowerCase().includes(q) ||
+        String(row.original).toLowerCase().includes(q) ||
+        String(row.translation).toLowerCase().includes(q) ||
+        metaText.includes(q);
 
       if (!matchesSearch) return false;
       if (filter === 'missing') return row.isMissing;
@@ -228,4 +241,233 @@ export default function App() {
 
   const stats = useMemo(() => {
     if (!sourceFile) return { total: 0, missing: 0, progress: 0 };
-    const total = Object.keys(
+    const total = Object.keys(sourceFile.flat).length;
+    const filled = Object.values(translations).filter(v => v && v.trim() !== '').length;
+    return {
+      total,
+      missing: total - filled,
+      progress: total === 0 ? 0 : Math.round((filled / total) * 100)
+    };
+  }, [sourceFile, translations]);
+
+  return (
+    <div className="min-h-screen bg-slate-100 font-sans text-slate-800">
+      {/* Header */}
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-10 shadow-sm">
+        <div className="max-w-7xl mx-auto px-4 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="bg-blue-600 text-white p-2 rounded-lg">
+              <RefreshCw size={24} />
+            </div>
+            <div>
+              <h1 className="text-xl font-bold text-slate-900">Translation Mate</h1>
+              <p className="text-xs text-slate-500">ARB & JSON Localization Manager (Target: Vietnamese)</p>
+            </div>
+          </div>
+
+          {sourceFile && (
+            <div className="flex items-center gap-4 bg-slate-50 px-4 py-2 rounded-full border border-slate-200">
+              <div className="text-sm font-medium">Progress: {stats.progress}%</div>
+              <div className="w-24 h-2 bg-slate-200 rounded-full overflow-hidden">
+                <div 
+                  className={`h-full ${stats.progress === 100 ? 'bg-green-500' : 'bg-blue-500'} transition-all duration-500`} 
+                  style={{ width: `${stats.progress}%` }}
+                />
+              </div>
+              <div className="text-xs text-slate-500">{stats.missing} missing</div>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2">
+            {sourceFile && (
+              <button 
+                onClick={handleDownload}
+                className="flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-lg font-medium transition-colors shadow-sm"
+              >
+                <Download size={18} /> {sourceFile.isArb ? 'Export Vietnamese .ARB' : 'Export JSON'}
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 py-8">
+        {/* Setup Section */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+          <FileUpload 
+            label={sourceFile ? "Update Source File (*_en.arb / .json)" : "Upload Source File (*_en.arb / .json)"} 
+            onUpload={sourceFile ? handleUpdateSource : handleSourceUpload} 
+            fileData={sourceFile}
+          />
+          <FileUpload 
+            label="Upload Existing Vietnamese File (*_vi.arb - Optional)" 
+            onUpload={handleTargetUpload} 
+            fileData={targetFile}
+          />
+        </div>
+
+        {/* Editor Section */}
+        {sourceFile ? (
+          <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+            {/* Toolbar */}
+            <div className="p-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                <Search size={18} className="text-slate-400" />
+                <input 
+                  type="text" 
+                  placeholder="Search keys, text, context, or description..." 
+                  className="bg-transparent border-none outline-none text-sm w-full"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+              
+              <div className="flex items-center gap-2">
+                <button 
+                  onClick={() => setFilter('all')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${filter === 'all' ? 'bg-blue-100 text-blue-700' : 'text-slate-600 hover:bg-slate-200'}`}
+                >
+                  All Keys
+                </button>
+                <button 
+                  onClick={() => setFilter('missing')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${filter === 'missing' ? 'bg-amber-100 text-amber-700' : 'text-slate-600 hover:bg-slate-200'}`}
+                >
+                  Missing Only ({stats.missing})
+                </button>
+                <div className="h-4 w-px bg-slate-300 mx-2"></div>
+                <button onClick={clearAll} className="text-slate-400 hover:text-red-500 transition-colors" title="Reset">
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            </div>
+
+            {/* Grid Header */}
+            <div className="grid grid-cols-12 gap-0 border-b border-slate-200 bg-slate-50 text-xs font-bold text-slate-500 uppercase tracking-wider">
+              <div className="col-span-4 p-4 border-r border-slate-200">Key, Context & Description</div>
+              <div className="col-span-4 p-4 border-r border-slate-200">English ({sourceFile.name})</div>
+              <div className="col-span-4 p-4">Vietnamese ({targetFile ? targetFile.name : 'vi'})</div>
+            </div>
+
+            {/* Grid Body */}
+            <div className="divide-y divide-slate-100">
+              {rows.length > 0 ? (
+                rows.map((row) => (
+                  <div key={row.key} className={`grid grid-cols-12 gap-0 group hover:bg-slate-50 transition-colors ${row.isMissing ? 'bg-amber-50/30' : ''}`}>
+                    {/* Key & ARB Metadata Column */}
+                    <div className="col-span-4 p-4 border-r border-slate-100 overflow-hidden space-y-1.5">
+                      <div className="text-xs font-mono text-slate-800 font-bold break-all" title={row.key}>
+                        {row.key}
+                      </div>
+
+                      {row.meta?.context && (
+                        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-mono">
+                          <Tag size={10} className="shrink-0 text-slate-500" />
+                          <span>{row.meta.context}</span>
+                        </div>
+                      )}
+
+                      {row.meta?.description && (
+                        <div className="text-xs text-slate-600 flex items-start gap-1.5 leading-snug">
+                          <Info size={13} className="shrink-0 mt-0.5 text-blue-600" />
+                          <span>{row.meta.description}</span>
+                        </div>
+                      )}
+
+                      {row.meta?.['x-notes'] && (
+                        <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200/80 rounded px-2 py-1 flex items-start gap-1.5 leading-snug">
+                          <FileText size={12} className="shrink-0 mt-0.5 text-amber-600" />
+                          <span>{row.meta['x-notes']}</span>
+                        </div>
+                      )}
+
+                      {row.meta?.['x-locations'] && (
+                        <div className="text-[11px] text-slate-500 flex items-start gap-1.5 leading-snug">
+                          <MapPin size={12} className="shrink-0 mt-0.5 text-emerald-600" />
+                          <span>
+                            {Array.isArray(row.meta['x-locations'])
+                              ? row.meta['x-locations'].join(' • ')
+                              : String(row.meta['x-locations'])}
+                          </span>
+                        </div>
+                      )}
+
+                      {row.meta?.placeholders && typeof row.meta.placeholders === 'object' && (
+                        <div className="pt-1 space-y-1">
+                          {Object.entries(row.meta.placeholders).map(([pName, pInfo]) => (
+                            <div key={pName} className="text-[11px] text-purple-900 bg-purple-50 border border-purple-100 rounded px-2 py-0.5">
+                              <span className="font-mono font-semibold">{`{${pName}}`}</span>
+                              {pInfo?.description && <span>: {pInfo.description}</span>}
+                              {pInfo?.example && <span className="text-purple-600"> (e.g. {pInfo.example})</span>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Source Column */}
+                    <div className="col-span-4 p-4 border-r border-slate-100 text-sm text-slate-700 leading-relaxed">
+                      <div className="whitespace-pre-wrap">{row.original}</div>
+                      {row.placeholders.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          {row.placeholders.map(p => (
+                            <span key={p} className="px-1.5 py-0.5 text-[11px] font-mono bg-purple-100 text-purple-800 rounded">
+                              Keep: {p}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Translation Input Column */}
+                    <div className="col-span-4 p-2 flex flex-col justify-center">
+                      <textarea
+                        value={row.translation}
+                        onChange={(e) => handleTranslationChange(row.key, e.target.value)}
+                        placeholder="Nhập bản dịch tiếng Việt..."
+                        className={`w-full h-full min-h-[40px] p-2 text-sm rounded border focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none resize-none transition-all ${
+                          row.missingPlaceholders.length > 0
+                            ? 'border-red-400 bg-red-50'
+                            : row.isMissing
+                            ? 'border-amber-300 bg-white'
+                            : 'border-slate-200 bg-slate-50 focus:bg-white'
+                        }`}
+                        rows={Math.max(1, Math.ceil(row.translation.length / 45))}
+                      />
+                      {row.missingPlaceholders.length > 0 && (
+                        <div className="mt-1 text-xs text-red-600 flex items-center gap-1">
+                          <AlertTriangle size={12} /> Missing variable: {row.missingPlaceholders.join(', ')}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div className="p-12 text-center text-slate-400">
+                  <Search size={48} className="mx-auto mb-4 opacity-20" />
+                  <p>No keys found matching your filter.</p>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 border-t border-slate-200 bg-slate-50 text-xs text-slate-400 text-center">
+              Showing {rows.length} keys • Untranslated keys are automatically omitted on export
+            </div>
+          </div>
+        ) : (
+          /* Empty State */
+          <div className="text-center py-20 px-4">
+            <div className="inline-flex justify-center items-center w-20 h-20 bg-blue-100 text-blue-600 rounded-full mb-6">
+              <Upload size={32} />
+            </div>
+            <h2 className="text-2xl font-bold text-slate-800 mb-2">Start by uploading an English .ARB file</h2>
+            <p className="text-slate-500 max-w-md mx-auto">
+              Upload a source file (e.g., <code className="text-slate-700">common_en.arb</code>). 
+              Metadata blocks (<code className="text-slate-700">@key</code>) will be displayed as translator notes and stripped when exporting <code className="text-slate-700">*_vi.arb</code>.
+            </p>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
